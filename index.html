@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PKU Helper 成绩查询 (手动版)</title>
+    <style>
+        body {
+            background-color: #333;
+            color: #222;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 600px;
+            margin-top: 20px;
+        }
+        .overall-summary {
+            background-color: #fff;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            text-align: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .overall-summary h1 { margin: 0 0 10px 0; font-size: 1.5em; }
+        
+        .semester-block {
+            margin-bottom: 20px;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            background-color: #fff;
+        }
+        .semester-header {
+            display: flex;
+            justify-content: space-between;
+            padding: 15px;
+            align-items: center;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            transition: background-color 0.3s;
+        }
+        .header-left .title { font-size: 1.4em; font-weight: bold; margin-bottom: 4px; }
+        .header-left .subtitle { font-size: 0.9em; font-weight: normal; opacity: 0.8; }
+        .header-right { text-align: right; }
+        .header-right .gpa { font-size: 1.5em; font-weight: bold; margin-bottom: 4px; }
+        .header-right .score { font-size: 0.9em; font-weight: normal; opacity: 0.8; }
+        
+        .rainbow-bg {
+            background: linear-gradient(90deg, #ffc4c4, #ffd6a5, #fdffb6, #caffbf, #9bf6ff, #a0c4ff, #bdb2ff);
+            background-size: 200% 200%;
+            animation: rainbow 5s ease infinite;
+        }
+        @keyframes rainbow {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .course-row {
+            display: flex;
+            padding: 12px 15px;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            align-items: center;
+            position: relative;
+            background-color: #f9f9f9;
+        }
+        .course-row:last-child {
+            border-bottom: none;
+        }
+        
+        .col-credit { width: 50px; text-align: center; }
+        .col-credit .num { font-size: 1.4em; font-weight: bold; }
+        .col-credit .label { font-size: 0.8em; opacity: 0.7; }
+        
+        .col-info { flex: 1; padding: 0 10px; }
+        .col-info .name { font-size: 1.25em; font-weight: bold; margin-bottom: 4px; display: flex; align-items: center; gap: 8px;}
+        .col-info .desc { font-size: 0.85em; opacity: 0.7; }
+        .delete-btn { font-size: 0.7em; color: red; cursor: pointer; text-decoration: underline; background: none; border: none; padding: 0; display: none; }
+        .col-info:hover .delete-btn { display: inline; }
+        
+        .col-score { width: 60px; text-align: center; }
+        .col-score .score-val { font-size: 1.4em; font-weight: bold; margin-bottom: 4px; }
+        .col-score .score-gpa { font-size: 0.85em; opacity: 0.7; }
+        
+        .controls {
+            background: #f0f0f0;
+            padding: 10px 15px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .controls input {
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            width: 60px;
+            font-size: 0.9em;
+        }
+        .controls input.long { flex: 1; min-width: 100px; }
+        .controls button {
+            padding: 8px 12px;
+            background: #fff;
+            border: 1px solid #aaa;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9em;
+        }
+        .controls button:hover { background: #e0e0e0; }
+
+        .add-sem-btn {
+            background: #fff;
+            color: #333;
+            border: none;
+            padding: 12px 20px;
+            font-size: 1.1em;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            margin-bottom: 40px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="overall-summary">
+            <h1>我的成绩单</h1>
+            <div>总学分: <span id="total-credits">0</span> | 总 GPA: <span id="total-gpa">0.00</span></div>
+        </div>
+
+        <div id="app"></div>
+
+        <div style="text-align: center;">
+            <button class="add-sem-btn" onclick="addSemester()">+ 添加新学期</button>
+        </div>
+    </div>
+
+    <script>
+        let data = [];
+
+        function calculateGPA(scoreStr) {
+            let s = String(scoreStr).trim().toUpperCase();
+            if (s === 'P' || s === 'NP' || s === 'EX') return null; // 非数字制不参与GPA计算
+
+            let num = parseFloat(s);
+            if (isNaN(num)) return null;
+            if (num < 60) return 0.0;
+            // 北大GPA公式: 4 - 3 * (100 - x)^2 / 1600
+            let gpa = 4.0 - 3.0 * Math.pow(100 - num, 2) / 1600;
+            return gpa; // 保留精度以备算平均分
+        }
+
+        // 修改：让背景色淡一点，保持对比度，和原图一致。
+        // 满分用rainbow-bg，P紫，不合格灰。
+        function getBgColorClass(scoreStr) {
+            let s = String(scoreStr).trim().toUpperCase();
+            if (s === '100') return 'rainbow-bg';
+            
+            let num = parseFloat(s);
+            if (!isNaN(num)) {
+                // Return explicitly calculated color, no class.
+                return '';
+            }
+            return '';
+        }
+
+        function getBgInlineStyle(scoreStr) {
+            let s = String(scoreStr).trim().toUpperCase();
+            if (s === '100') return ''; // handeled by class
+            
+            let num = parseFloat(s);
+            if (!isNaN(num)) {
+                if (num < 60) return 'background-color: hsl(0, 80%, 85%);';
+                // 60 -> Hue 0 (Red), 100 -> Hue ~100 (Green)
+                let hue = ((num - 60) / 40) * 105; 
+                // 使颜色明亮淡雅，如截图般保护眼睛
+                return `background-color: hsl(${hue}, 75%, 82%);`;
+            }
+            
+            if (s === 'P') return 'background-color: #dfd4f5;'; // 合格
+            if (s === 'NP') return 'background-color: #e0e0e0;'; // 不合格
+            if (s === 'EX' || s === 'B') return 'background-color: #ebebeb;'; // 免修或其他字母
+            return 'background-color: #f9f9f9;';
+        }
+
+        function calculateStats() {
+            let totalCred = 0;
+            let totalPointCred = 0;
+
+            data.forEach(semester => {
+                let semCred = 0;
+                let semPointCred = 0;
+                let semTotalScore = 0;
+                let semCountForScore = 0;
+
+                semester.courses.forEach(course => {
+                    let numScore = parseFloat(course.score);
+                    let gpa = calculateGPA(course.score);
+
+                    if (gpa !== null) {
+                        semCred += course.credit;
+                        semPointCred += gpa * course.credit;
+
+                        totalCred += course.credit;
+                        totalPointCred += gpa * course.credit;
+                    }
+                    
+                    if (!isNaN(numScore)) {
+                        semTotalScore += numScore * course.credit;
+                        semCountForScore += course.credit;
+                    }
+                });
+
+                semester.gpa = semCred > 0 ? (semPointCred / semCred).toFixed(2) : "-.--";
+                semester.avgScore = semCountForScore > 0 ? (semTotalScore / semCountForScore).toFixed(1) : "-.--";
+                semester.totalCredits = semester.courses.reduce((sum, c) => sum + c.credit, 0);
+            });
+
+            document.getElementById('total-credits').innerText = data.reduce((sum, s) => sum + s.totalCredits, 0).toFixed(1);
+            document.getElementById('total-gpa').innerText = totalCred > 0 ? (totalPointCred / totalCred).toFixed(2) : "0.00";
+        }
+
+        function render() {
+            calculateStats();
+            const app = document.getElementById('app');
+            app.innerHTML = '';
+
+            data.forEach((semester, sIndex) => {
+                const semDiv = document.createElement('div');
+                semDiv.className = 'semester-block';
+                
+                // Average score color for header
+                let headerStyle = getBgInlineStyle(semester.avgScore === "-.--" ? 0 : semester.avgScore);
+                
+                let coursesHtml = semester.courses.map((course, cIndex) => {
+                    let gpaVal = calculateGPA(course.score);
+                    let gpaStr = gpaVal !== null ? gpaVal.toFixed(2) : '-.--';
+                    
+                    // Determine if 100
+                    let rowClass = "course-row " + getBgColorClass(course.score);
+                    let rowStyle = getBgInlineStyle(course.score);
+
+                    return `
+                        <div class="${rowClass}" style="${rowStyle}">
+                            <div class="col-credit">
+                                <div class="num">${course.credit}</div>
+                                <div class="label">学分</div>
+                            </div>
+                            <div class="col-info">
+                                <div class="name">
+                                    ${course.name} 
+                                    <button class="delete-btn" onclick="removeCourse(${sIndex}, ${cIndex})">删除</button>
+                                </div>
+                                <div class="desc">${course.type || '未分类'}</div>
+                            </div>
+                            <div class="col-score">
+                                <div class="score-val">${course.score}</div>
+                                <div class="score-gpa">${gpaStr}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                semDiv.innerHTML = `
+                    <div class="semester-header" style="${headerStyle}">
+                        <div class="header-left">
+                            <div class="title">${semester.name}
+                                <span style="font-size: 0.6em; margin-left: 10px; cursor: pointer; color: red; font-weight: normal; text-decoration: underline;" onclick="removeSemester(${sIndex})">删除学期</span>
+                            </div>
+                            <div class="subtitle">学分 共 ${semester.courses.length} 门课程</div>
+                        </div>
+                        <div class="header-right">
+                            <div class="gpa">${semester.gpa}</div>
+                            <div class="score">${semester.avgScore}</div>
+                        </div>
+                    </div>
+                    <div>
+                        ${coursesHtml}
+                    </div>
+                    <div class="controls">
+                        <input type="number" id="cred-${sIndex}" placeholder="学分" step="0.5" />
+                        <input type="text" id="name-${sIndex}" class="long" placeholder="课程名称" />
+                        <input type="text" id="type-${sIndex}" class="long" placeholder="说明 (选填，如: 专业必修)" />
+                        <input type="text" id="score-${sIndex}" placeholder="成绩(如 96/P)" />
+                        <button onclick="addCourse(${sIndex})">添加</button>
+                    </div>
+                `;
+                app.appendChild(semDiv);
+            });
+
+            localStorage.setItem('pku-manual-grades', JSON.stringify(data));
+        }
+
+        function addSemester() {
+            const name = prompt('请输入学期名称：', `25 25学年 第${data.length + 1}学期`);
+            if (name) {
+                data.push({ name, courses: [] });
+                render();
+            }
+        }
+
+        function removeSemester(index) {
+            if (confirm('确定要删除这个学期吗？')) {
+                data.splice(index, 1);
+                render();
+            }
+        }
+
+        function addCourse(sIndex) {
+            const credInput = document.getElementById(`cred-${sIndex}`);
+            const nameInput = document.getElementById(`name-${sIndex}`);
+            const typeInput = document.getElementById(`type-${sIndex}`);
+            const scoreInput = document.getElementById(`score-${sIndex}`);
+
+            const credit = parseFloat(credInput.value);
+            const name = nameInput.value.trim();
+            const type = typeInput.value.trim();
+            const score = scoreInput.value.trim();
+
+            if (isNaN(credit) || !name || !score) {
+                alert('请填写完整的学分、课程名和成绩！成绩可填入数字或 P/NP。');
+                return;
+            }
+
+            data[sIndex].courses.push({ credit, name, type, score });
+            render();
+        }
+
+        function removeCourse(sIndex, cIndex) {
+            data[sIndex].courses.splice(cIndex, 1);
+            render();
+        }
+
+        window.onload = () => {
+            const saved = localStorage.getItem('pku-manual-grades');
+            if (saved) {
+                data = JSON.parse(saved);
+            } else {
+                data = [{
+                    name: "25 25学年 第1学期",
+                    courses: [
+                        { credit: 5, name: "高等数学 (B) (一)", type: "专业必修 - 柳彬", score: "96" },
+                        { credit: 3, name: "习近平新时代中国特色社会主义思想概论", type: "全校必修 - 陈绍辉", score: "95" },
+                        { credit: 2, name: "普通化学实验", type: "专业必修 - 李维红等2人", score: "90" },
+                        { credit: 3, name: "普通生物学(B)", type: "通选课 - 佟向军", score: "B" },
+                        { credit: 1, name: "今日化学", type: "专业必修 - 夏斌 等9人", score: "P" },
+                    ]
+                }];
+            }
+            render();
+        };
+    </script>
+</body>
+</html>
